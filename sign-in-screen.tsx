@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button"
 import { authClient } from "@/lib/auth/client"
 import { saveUserProfile } from "@/lib/account-actions"
 import { cn } from "@/lib/utils"
-import { SAMPLE_USERS, type AccountProfileInput, type AccountType } from "@/lib/abang"
+import { type AccountProfileInput, type AccountType } from "@/lib/abang"
 import { PormaMark } from "./ui"
 
 type SignUpFields = {
@@ -155,68 +155,6 @@ export function SignInScreen() {
     }
   }
 
-  async function useDemoAccount() {
-    const demoUser = SAMPLE_USERS[accountType]
-    const password = "AbangSample2026!"
-    const demoProfile: AccountProfileInput = {
-      accountType: demoUser.type,
-      phone: "09170000000",
-      address: demoUser.type === "individual" ? "Makati City" : "",
-      storeName: demoUser.type === "owner" ? demoUser.org ?? "Aurelia Dress Studio" : "",
-      storeAddress: demoUser.type === "owner" ? "Makati City" : "",
-      storeDescription: demoUser.type === "owner" ? "A sample boutique for special-occasion dress rentals." : "",
-    }
-    setIdentifier(demoUser.email)
-    setLoginPassword(password)
-    setAuthError("")
-    setIsSubmitting(true)
-
-    async function tryDemoSignIn() {
-      try {
-        const { error } = await authClient.signIn.email({ email: demoUser.email, password })
-        return !error
-      } catch {
-        return false
-      }
-    }
-
-    try {
-      let authenticated = await tryDemoSignIn()
-
-      if (!authenticated) {
-        try {
-          const { error } = await authClient.signUp.email({
-            email: demoUser.email,
-            name: demoUser.name,
-            password,
-          })
-          authenticated = !error
-        } catch {
-          authenticated = false
-        }
-
-        if (!authenticated) authenticated = await tryDemoSignIn()
-      }
-
-      if (!authenticated) {
-        setAuthError("The sample account is unavailable. Try again later.")
-        return
-      }
-
-      const profileResult = await saveUserProfile(demoProfile)
-      if (profileResult.error) {
-        setAuthError(profileResult.error)
-        return
-      }
-
-      startTransition(() => router.refresh())
-    } catch {
-      setAuthError("The sample account is unavailable. Try again later.")
-    } finally {
-      setIsSubmitting(false)
-    }
-  }
-
   function changeMode(nextMode: "signup" | "login") {
     setMode(nextMode)
     setErrors({})
@@ -236,13 +174,6 @@ export function SignInScreen() {
             key={type}
             type="button"
             onClick={() => {
-              if (
-                type !== accountType &&
-                identifier.trim().toLowerCase() === SAMPLE_USERS[accountType].email
-              ) {
-                setIdentifier("")
-                setLoginPassword("")
-              }
               setAccountType(type)
               setErrors({})
               setAuthError("")
@@ -391,9 +322,6 @@ export function SignInScreen() {
             {isBusy ? <LoaderCircle data-icon="inline-start" aria-hidden="true" className="animate-spin" /> : null}
             {isBusy ? "Signing in..." : "Log In"}
           </Button>
-          <button type="button" onClick={useDemoAccount} disabled={isBusy} className="auth-demo-link">
-            Use the {accountType === "individual" ? "renter" : "shop owner"} sample account
-          </button>
         </form>
       )}
 

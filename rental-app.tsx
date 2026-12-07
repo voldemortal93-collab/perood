@@ -6,7 +6,6 @@ import { useRouter } from "next/navigation"
 import { authClient } from "@/lib/auth/client"
 import { updateOwnerShopDescription } from "@/lib/account-actions"
 import {
-  ITEMS,
   type Item,
   type Notification,
   type RentalMessage,
@@ -54,7 +53,7 @@ import { RatingsHistoryScreen } from "@/components/abang/ratings-history-screen"
 
 export function RentalApp({
   initialUser,
-  initialItems = ITEMS,
+  initialItems = [],
   initialRequests = [],
   initialNotifications = [],
   initialReceivedReviews = [],

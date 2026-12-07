@@ -21,7 +21,7 @@ export type NewStoreItemInput = {
 export type NewStoreItemResult = { success: true; item: Item } | { success: false; error: string }
 export type ShopProfileUpdateResult = { success: true; storeDescription: string } | { success: false; error: string }
 
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024
 const IMAGE_TYPES = ["image/jpeg", "image/png", "image/webp", "image/avif"]
 
 export function OwnerItemsScreen({
@@ -312,7 +312,7 @@ function CreateListingForm({
       return
     }
     if (!photo || !IMAGE_TYPES.includes(photo.type) || photo.size > MAX_IMAGE_BYTES || photo.size === 0) {
-      setError("Choose a JPEG, PNG, WebP, or AVIF product photo up to 5 MB.")
+      setError("Choose a JPEG, PNG, WebP, or AVIF product photo up to 4 MB.")
       return
     }
 
@@ -382,7 +382,7 @@ function CreateListingForm({
       <label className="grid gap-1 text-[9px] font-medium text-muted-foreground">
         Product photo
         <input ref={fileInputRef} required type="file" accept="image/jpeg,image/png,image/webp,image/avif" onChange={handlePhotoChange} className="min-w-0 rounded-xl border border-input bg-background p-2 text-[9px] text-foreground file:mr-2 file:rounded-full file:border-0 file:bg-secondary file:px-2.5 file:py-1.5 file:text-[9px] file:font-semibold file:text-foreground" />
-        <span className="text-[8px] font-normal">JPEG, PNG, WebP, or AVIF · up to 5 MB</span>
+        <span className="text-[8px] font-normal">JPEG, PNG, WebP, or AVIF · up to 4 MB</span>
       </label>
       {photo ? <p className="truncate text-[9px] text-muted-foreground">Selected: {photo.name}</p> : null}
       {error ? <p role="alert" className="rounded-xl bg-destructive/10 px-3 py-2 text-[9px] text-destructive">{error}</p> : null}
@@ -495,7 +495,7 @@ function OwnerItemCard({
     setItemError("")
     setStatusMessage("")
     if (!IMAGE_TYPES.includes(file.type) || file.size > MAX_IMAGE_BYTES || file.size === 0) {
-      setItemError("Choose a JPEG, PNG, WebP, or AVIF image up to 5 MB.")
+      setItemError("Choose a JPEG, PNG, WebP, or AVIF image up to 4 MB.")
       input.value = ""
       return
     }

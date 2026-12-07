@@ -1,9 +1,10 @@
 import "server-only"
 
-import { and, asc, desc, eq } from "drizzle-orm"
-import { ITEMS, type Availability, type Item, type RentalReview } from "@/lib/abang"
+import { and, asc, desc, eq, inArray } from "drizzle-orm"
+import { type Availability, type Item, type RentalReview } from "@/lib/abang"
 import { db } from "@/lib/db"
-import { rentalReviews, storeItems, userProfiles } from "@/lib/db/schema"
+import { maximumConcurrentRentals } from "@/lib/rental-availability"
+import { rentalRequests, rentalReviews, storeItems, userProfiles } from "@/lib/db/schema"
 
 export type OwnerStoreItemChanges = Partial<Pick<Item, "pricePerDay" | "availability" | "inventoryCount" | "description">> & {
   imagePathname?: string
@@ -79,6 +80,15 @@ export async function getStoreCatalog(): Promise<Item[]> {
     db
       .select(catalogSelection)
       .from(storeItems)
+      .innerJoin(
+        userProfiles,
+        and(
+          eq(storeItems.ownerUserId, userProfiles.userId),
+          eq(userProfiles.accountType, "owner"),
+          eq(storeItems.storeName, userProfiles.storeName),
+        ),
+      )
+      .where(eq(storeItems.isActive, true))
       .orderBy(asc(storeItems.createdAt)),
     db
       .select({
@@ -96,7 +106,6 @@ export async function getStoreCatalog(): Promise<Item[]> {
       .orderBy(desc(rentalReviews.createdAt)),
   ])
 
-  const storedById = new Map(rows.map((row) => [row.id, row]))
   const reviewsByItem = new Map<string, RentalReview[]>()
   for (const row of reviewRows) {
     const reviews = reviewsByItem.get(row.itemId) ?? []
@@ -104,28 +113,22 @@ export async function getStoreCatalog(): Promise<Item[]> {
     reviewsByItem.set(row.itemId, reviews)
   }
 
-  const staticIds = new Set(ITEMS.map((item) => item.id))
-  const catalog = ITEMS.flatMap((item) => {
-    const stored = storedById.get(item.id)
-    const reviews = reviewsByItem.get(item.id) ?? []
-    if (stored && !stored.isActive) return []
-    return [stored ? toCatalogItem(stored, reviews) : { ...item, reviews }]
-  })
-
-  for (const row of rows) {
-    if (!staticIds.has(row.id) && row.isActive) {
-      catalog.push(toCatalogItem(row, reviewsByItem.get(row.id) ?? []))
-    }
-  }
-
-  return catalog
+  return rows.map((row) => toCatalogItem(row, reviewsByItem.get(row.id) ?? []))
 }
 
 export async function getStoreCatalogItem(itemId: string) {
   const [row] = await db
     .select({ ...catalogSelection, ownerUserId: storeItems.ownerUserId })
     .from(storeItems)
-    .where(eq(storeItems.id, itemId))
+    .innerJoin(
+      userProfiles,
+      and(
+        eq(storeItems.ownerUserId, userProfiles.userId),
+        eq(userProfiles.accountType, "owner"),
+        eq(storeItems.storeName, userProfiles.storeName),
+      ),
+    )
+    .where(and(eq(storeItems.id, itemId), eq(storeItems.isActive, true)))
     .limit(1)
 
   const reviewRows = await db
@@ -144,35 +147,23 @@ export async function getStoreCatalogItem(itemId: string) {
     .orderBy(desc(rentalReviews.createdAt))
   const reviews = reviewRows.map(toRentalReview)
 
-  if (row) {
-    return {
-      item: toCatalogItem(row, reviews),
-      ownerUserId: row.ownerUserId,
-      isActive: row.isActive,
-    }
-  }
+  if (!row) return null
 
-  const fallback = ITEMS.find((item) => item.id === itemId)
-  return fallback ? { item: { ...fallback, reviews }, ownerUserId: null, isActive: true } : null
+  return {
+    item: toCatalogItem(row, reviews),
+    ownerUserId: row.ownerUserId,
+    isActive: row.isActive,
+  }
 }
 
 export async function canOwnerManageStoreItem(ownerUserId: string, storeName: string, itemId: string) {
   const [ownedItem] = await db
-  .select({ storeName: storeItems.storeName, isActive: storeItems.isActive })
-  .from(storeItems)
-  .where(and(eq(storeItems.id, itemId), eq(storeItems.ownerUserId, ownerUserId)))
-  .limit(1)
-
-  if (ownedItem) return ownedItem.storeName === storeName && ownedItem.isActive
-
-  const [existingListing] = await db
-    .select({ id: storeItems.id })
+    .select({ storeName: storeItems.storeName, isActive: storeItems.isActive })
     .from(storeItems)
-    .where(eq(storeItems.id, itemId))
+    .where(and(eq(storeItems.id, itemId), eq(storeItems.ownerUserId, ownerUserId)))
     .limit(1)
 
-  if (existingListing) return false
-  return ITEMS.some((item) => item.id === itemId && item.store === storeName)
+  return Boolean(ownedItem && ownedItem.storeName === storeName && ownedItem.isActive)
 }
 
 export async function saveOwnerStoreItemChanges(
@@ -182,64 +173,48 @@ export async function saveOwnerStoreItemChanges(
   changes: OwnerStoreItemChanges,
 ) {
   return db.transaction(async (tx) => {
-    await tx
-      .select({ userId: userProfiles.userId })
+    const [profile] = await tx
+      .select({ accountType: userProfiles.accountType, storeName: userProfiles.storeName })
       .from(userProfiles)
       .where(eq(userProfiles.userId, ownerUserId))
       .for("update")
+      .limit(1)
 
-  const [ownedItem] = await tx
-    .select({ storeName: storeItems.storeName, isActive: storeItems.isActive })
-    .from(storeItems)
-    .where(and(eq(storeItems.id, itemId), eq(storeItems.ownerUserId, ownerUserId)))
-    .for("update")
-    .limit(1)
+    if (profile?.accountType !== "owner" || profile.storeName !== storeName) return false
 
-  if (ownedItem) {
-    if (ownedItem.storeName !== storeName || !ownedItem.isActive) return false
-    } else {
-      const [existingListing] = await tx
-        .select({ id: storeItems.id })
-        .from(storeItems)
-        .where(eq(storeItems.id, itemId))
-        .limit(1)
+    const [ownedItem] = await tx
+      .select({
+        storeName: storeItems.storeName,
+        isActive: storeItems.isActive,
+        inventoryCount: storeItems.inventoryCount,
+      })
+      .from(storeItems)
+      .where(and(eq(storeItems.id, itemId), eq(storeItems.ownerUserId, ownerUserId)))
+      .for("update")
+      .limit(1)
 
-      if (existingListing) return false
+    if (!ownedItem || ownedItem.storeName !== storeName || !ownedItem.isActive) return false
 
-      const baseItem = ITEMS.find((item) => item.id === itemId && item.store === storeName)
-      if (!baseItem) return false
-
-      await tx
-        .insert(storeItems)
-        .values({
-          id: baseItem.id,
-          ownerUserId,
-          name: baseItem.name,
-          description: baseItem.description,
-          category: baseItem.category,
-          storeName: baseItem.store,
-          storeLocation: baseItem.storeLocation,
-          storeOwnerName: baseItem.storeOwner,
-          imagePathname: baseItem.image,
-          videoPathname: null,
-          pricePerDay: baseItem.pricePerDay,
-          inventoryCount: baseItem.inventoryCount,
-          availability: baseItem.availability,
-        })
-        .onConflictDoNothing()
+    if (typeof changes.inventoryCount === "number") {
+      const commitments = await tx
+        .select({ startDate: rentalRequests.startDate, endDate: rentalRequests.endDate })
+        .from(rentalRequests)
+        .where(and(
+          eq(rentalRequests.itemId, itemId),
+          inArray(rentalRequests.status, ["Pending Approval", "Approved"]),
+        ))
+      if (maximumConcurrentRentals(commitments) > changes.inventoryCount) return false
     }
 
     const [updatedItem] = await tx
       .update(storeItems)
       .set({ ...changes, updatedAt: new Date() })
-      .where(
-        and(
-    eq(storeItems.id, itemId),
-    eq(storeItems.ownerUserId, ownerUserId),
-    eq(storeItems.storeName, storeName),
-    eq(storeItems.isActive, true),
-  ),
-      )
+      .where(and(
+        eq(storeItems.id, itemId),
+        eq(storeItems.ownerUserId, ownerUserId),
+        eq(storeItems.storeName, storeName),
+        eq(storeItems.isActive, true),
+      ))
       .returning({ id: storeItems.id })
 
     return Boolean(updatedItem)
@@ -248,11 +223,14 @@ export async function saveOwnerStoreItemChanges(
 
 export async function deactivateOwnerStoreItem(ownerUserId: string, storeName: string, itemId: string) {
   return db.transaction(async (tx) => {
-    await tx
-      .select({ userId: userProfiles.userId })
+    const [profile] = await tx
+      .select({ accountType: userProfiles.accountType, storeName: userProfiles.storeName })
       .from(userProfiles)
       .where(eq(userProfiles.userId, ownerUserId))
       .for("update")
+      .limit(1)
+
+    if (profile?.accountType !== "owner" || profile.storeName !== storeName) return false
 
     const [ownedItem] = await tx
       .select({ storeName: storeItems.storeName, isActive: storeItems.isActive })
@@ -261,52 +239,17 @@ export async function deactivateOwnerStoreItem(ownerUserId: string, storeName: s
       .for("update")
       .limit(1)
 
-    if (ownedItem) {
-      if (ownedItem.storeName !== storeName || !ownedItem.isActive) return false
-    } else {
-      const [existingListing] = await tx
-        .select({ id: storeItems.id })
-        .from(storeItems)
-        .where(eq(storeItems.id, itemId))
-        .limit(1)
-
-      if (existingListing) return false
-
-      const baseItem = ITEMS.find((item) => item.id === itemId && item.store === storeName)
-      if (!baseItem) return false
-
-      await tx
-        .insert(storeItems)
-        .values({
-          id: baseItem.id,
-          ownerUserId,
-          name: baseItem.name,
-          description: baseItem.description,
-          category: baseItem.category,
-          storeName: baseItem.store,
-          storeLocation: baseItem.storeLocation,
-          storeOwnerName: baseItem.storeOwner,
-          imagePathname: baseItem.image,
-          videoPathname: null,
-          pricePerDay: baseItem.pricePerDay,
-          inventoryCount: baseItem.inventoryCount,
-          availability: "Unavailable",
-          isActive: true,
-        })
-        .onConflictDoNothing()
-    }
+    if (!ownedItem || ownedItem.storeName !== storeName || !ownedItem.isActive) return false
 
     const [removedItem] = await tx
       .update(storeItems)
       .set({ isActive: false, availability: "Unavailable", updatedAt: new Date() })
-      .where(
-        and(
-          eq(storeItems.id, itemId),
-          eq(storeItems.ownerUserId, ownerUserId),
-          eq(storeItems.storeName, storeName),
-          eq(storeItems.isActive, true),
-        ),
-      )
+      .where(and(
+        eq(storeItems.id, itemId),
+        eq(storeItems.ownerUserId, ownerUserId),
+        eq(storeItems.storeName, storeName),
+        eq(storeItems.isActive, true),
+      ))
       .returning({ id: storeItems.id })
 
     return Boolean(removedItem)
