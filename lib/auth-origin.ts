@@ -6,6 +6,11 @@ const localOrigins = [
   "http://[::1]:3000",
 ]
 
+// Keep the preview origin exact; do not trust a wildcard on the shared v0.build domain.
+const v0PreviewOrigins = [
+  "https://porma-phase-1-backend-strengthening-perood-web-7000302b951462ad.v0.build",
+]
+
 function normalizeConfiguredOrigin(value: string | undefined, defaultProtocol = "https:") {
   const candidate = value?.trim()
   if (!candidate) return null
@@ -52,6 +57,7 @@ export function isTrustedAppOrigin(request: Request) {
 
   const trustedOrigins = new Set([
     ...localOrigins,
+    ...v0PreviewOrigins,
     ...configuredOrigins,
   ])
 

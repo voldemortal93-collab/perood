@@ -72,7 +72,7 @@ export async function POST(request: NextRequest) {
 
     const itemId = randomUUID()
     const image = await put(`store-items/${itemId}.${IMAGE_EXTENSIONS[file.type]}`, file, {
-      access: "private",
+      access: "public",
       addRandomSuffix: false,
       contentType: file.type,
     })
@@ -87,7 +87,7 @@ export async function POST(request: NextRequest) {
       storeName: profile.storeName,
       storeLocation: profile.storeAddress?.trim() || "Manila",
       storeOwnerName: session.user.name?.trim() || "Shop owner",
-      imagePathname: image.pathname,
+      imagePathname: image.url,
       videoPathname: null,
       pricePerDay,
       inventoryCount,
@@ -105,7 +105,7 @@ export async function POST(request: NextRequest) {
       storeLocation: profile.storeAddress?.trim() || "Manila",
       inventoryCount,
       availability: "Available",
-      image: `/api/store-items/image?pathname=${encodeURIComponent(image.pathname)}`,
+      image: image.url,
       pricePerDay,
       reviews: [],
     }

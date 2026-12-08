@@ -61,14 +61,14 @@ export async function POST(request: NextRequest) {
 
     const pathname = `store-items/${randomUUID()}.${imageExtensions[file.type]}`
     const blob = await put(pathname, file, {
-      access: "private",
+      access: "public",
       addRandomSuffix: false,
       contentType: file.type,
     })
     uploadedPathname = blob.pathname
 
     const saved = await saveOwnerStoreItemChanges(session.user.id, profile.storeName, itemId, {
-      imagePathname: blob.pathname,
+      imagePathname: blob.url,
     })
 
     if (!saved) {
@@ -79,7 +79,7 @@ export async function POST(request: NextRequest) {
 
     uploadedPathname = null
     return NextResponse.json({
-      imageUrl: `/api/store-items/image?pathname=${encodeURIComponent(blob.pathname)}`,
+      imageUrl: blob.url,
     })
   } catch (error) {
     if (uploadedPathname) {
