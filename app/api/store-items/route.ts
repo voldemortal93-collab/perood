@@ -5,9 +5,10 @@ import { NextResponse, type NextRequest } from "next/server"
 import { auth } from "@/lib/auth/server"
 import { db } from "@/lib/db"
 import { storeItems, userProfiles } from "@/lib/db/schema"
+import { isTrustedAppOrigin } from "@/lib/auth-origin"
 import type { Item } from "@/lib/abang"
 
-const MAX_IMAGE_BYTES = 5 * 1024 * 1024
+const MAX_IMAGE_BYTES = 4 * 1024 * 1024
 const IMAGE_EXTENSIONS: Record<string, string> = {
   "image/jpeg": "jpg",
   "image/png": "png",
@@ -32,6 +33,9 @@ export async function POST(request: NextRequest) {
   try {
     const { data: session } = await auth.getSession()
     if (!session?.user) return errorResponse("Sign in to add a dress to your shop.", 401)
+    if (!isTrustedAppOrigin(request)) {
+      return errorResponse("This request did not come from the app.", 403)
+    }
 
     const [profile] = await db
       .select({ accountType: userProfiles.accountType, storeName: userProfiles.storeName, storeAddress: userProfiles.storeAddress })
@@ -63,7 +67,7 @@ export async function POST(request: NextRequest) {
       return errorResponse("Add between 1 and 1,000 available units.", 400)
     }
     if (!(file instanceof File) || !IMAGE_EXTENSIONS[file.type] || file.size === 0 || file.size > MAX_IMAGE_BYTES) {
-      return errorResponse("Choose a JPEG, PNG, WebP, or AVIF product photo up to 5 MB.", 400)
+      return errorResponse("Choose a JPEG, PNG, WebP, or AVIF product photo up to 4 MB.", 400)
     }
 
     const itemId = randomUUID()
